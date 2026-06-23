@@ -1,0 +1,92 @@
+# Customer deployment — pulls pre-built images from Azure Container Registry.
+#
+# Setup:
+#   1. cp .env.example .env
+#   2. cp backend.env.example backend.env
+#   3. cp frontend.env.example frontend.env
+#   4. cp unifiedModelBackend.env.example unifiedModelBackend.env
+#   5. place TLS certs in ./certs/fullchain.pem and ./certs/privkey.pem
+#   6. docker login fnzgpthuacaya-baevbhgbatd5c4ch.azurecr.io
+#   7. docker compose pull && docker compose up -d
+
+services:
+  proxy:
+    image: ${REGISTRY}/${NAMESPACE}/proxy:${IMAGE_TAG}
+    pull_policy: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./certs/fullchain.pem:/etc/nginx/certs/fullchain.pem:ro
+      - ./certs/privkey.pem:/etc/nginx/certs/privkey.pem:ro
+    depends_on:
+      - frontend
+      - backend
+    restart: unless-stopped
+
+  frontend:
+    image: ${REGISTRY}/${NAMESPACE}/frontend:${IMAGE_TAG}
+    pull_policy: always
+    env_file:
+      - frontend.env
+    depends_on:
+      - vector_db
+      - backend
+    restart: unless-stopped
+
+  backend:
+    image: ${REGISTRY}/${NAMESPACE}/backend:${IMAGE_TAG}
+    pull_policy: always
+    env_file:
+      - backend.env
+    depends_on:
+      - vector_db
+      - redis
+      - filestorage
+      - unified_model_backend
+    restart: unless-stopped
+
+  vector_db:
+    image: ${REGISTRY}/${NAMESPACE}/vectordb:${IMAGE_TAG}
+    pull_policy: always
+    env_file:
+      - .env
+    volumes:
+      - vector_db_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+
+  filestorage:
+    image: ${REGISTRY}/${NAMESPACE}/filestorage:${IMAGE_TAG}
+    pull_policy: always
+    env_file:
+      - .env
+    volumes:
+      - filestorage_data:/data
+    restart: unless-stopped
+
+  unified_model_backend:
+    image: ${REGISTRY}/${NAMESPACE}/unified_model_backend:${IMAGE_TAG}
+    pull_policy: always
+    gpus: all
+    env_file:
+      - unifiedModelBackend.env
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+      ENV: production
+    volumes:
+      - unified_model_backend_models:/app/models
+    restart: unless-stopped
+
+volumes:
+  vector_db_data:
+  redis_data:
+  filestorage_data:
+  unified_model_backend_models:
